@@ -607,69 +607,22 @@ bool TranslateBaiduImage(const TranslatorConfig& config,
     const std::string key = WideToUtf8(Trim(config.imageKey));
     if (appId.empty() || key.empty()) { errorText = L"请先配置百度图片翻译 APP ID 和密钥。"; return false; }
     if (imageBytes.empty()) { errorText = L"待翻译图片为空。"; return false; }
-    if (imageBytes.size() > 4 * 1024 * 1024) {
-        errorText = L"图片翻译失败：\r\n图片大小须不超过 4MB，请压缩后重试。";
-        return false;
-    }
-
+    if (imageBytes.size() > 4 * 1024 * 1024) { errorText = L"百度图片翻译 V1.0 要求图片不超过 4MB，请先缩小图片。"; return false; }
     auto checkBitmap = BitmapFromPng(imageBytes);
     if (!checkBitmap || checkBitmap->GetLastStatus() != Gdiplus::Ok) {
-        errorText = L"图片翻译失败：\r\n图片格式无效或数据损坏。";
+        errorText = L"无法读取图片尺寸或图片格式不受支持。"; return false;
+    }
+    const UINT imageW = checkBitmap->GetWidth(), imageH = checkBitmap->GetHeight();
+    if (imageW < 30 || imageH < 30 || imageW > 4096 || imageH > 4096 ||
+        static_cast<double>((std::max)(imageW, imageH)) / (std::max)(1u, (std::min)(imageW, imageH)) > 3.0) {
+        errorText = L"百度图片翻译 V1.0 要求图片最短边至少 30px、最长边不超过 4096px，且长宽比不超过 3:1。请调整图片尺寸后重试。";
         return false;
     }
-
-    const UINT imageW = checkBitmap->GetWidth();
-    const UINT imageH = checkBitmap->GetHeight();
-    const UINT minEdge = (std::min)(imageW, imageH);
-    const UINT maxEdge = (std::max)(imageW, imageH);
-    const double aspectRatio = static_cast<double>(maxEdge) / (std::max)(1u, minEdge);
-
-    // 百度图片翻译 V1.0 的最大尺寸和长宽比仍需遵守；最短边不足 30px 时自动等比放大。
-    if (imageW == 0 || imageH == 0 || maxEdge > 4096 || aspectRatio > 3.0) {
-        errorText = L"图片翻译失败：\r\n最长边须≤4096px，长宽比须≤3:1。";
-        return false;
-    }
-
-    // 仅在最短边小于 30px 时生成放大后的临时 PNG，不修改原图和界面中的原始图片。
-    std::vector<BYTE> resizedImageBytes;
-    const std::vector<BYTE>* uploadImageBytes = &imageBytes;
-    if (minEdge < 30) {
-        const double scale = 30.0 / static_cast<double>(minEdge);
-        const UINT resizedW = (std::max)(30u,
-            static_cast<UINT>(static_cast<double>(imageW) * scale + 0.5));
-        const UINT resizedH = (std::max)(30u,
-            static_cast<UINT>(static_cast<double>(imageH) * scale + 0.5));
-
-        Gdiplus::Bitmap enlargedBitmap(resizedW, resizedH, PixelFormat32bppARGB);
-        if (enlargedBitmap.GetLastStatus() != Gdiplus::Ok) {
-            errorText = L"图片翻译失败：\r\n小图自动放大失败，请更换图片。";
-            return false;
-        }
-
-        Gdiplus::Graphics graphics(&enlargedBitmap);
-        graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
-        graphics.SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
-        if (graphics.GetLastStatus() != Gdiplus::Ok ||
-            graphics.DrawImage(checkBitmap.get(), 0, 0,
-                static_cast<INT>(resizedW), static_cast<INT>(resizedH)) != Gdiplus::Ok ||
-            !BitmapToPng(&enlargedBitmap, resizedImageBytes) || resizedImageBytes.empty()) {
-            errorText = L"图片翻译失败：\r\n小图自动放大失败，请更换图片。";
-            return false;
-        }
-
-        if (resizedImageBytes.size() > 4 * 1024 * 1024) {
-            errorText = L"图片翻译失败：\r\n放大后超过 4MB，请压缩图片。";
-            return false;
-        }
-        uploadImageBytes = &resizedImageBytes;
-    }
-    const std::vector<BYTE>& requestImageBytes = *uploadImageBytes;
     std::string salt;
     if (!MakeSalt(salt)) { errorText = L"生成图片翻译签名随机数失败。"; return false; }
     const std::string cuid = "APICUID";
     const std::string mac = "mac";
-    const std::string imageMd5 = Md5Hex(std::string(reinterpret_cast<const char*>(requestImageBytes.data()), requestImageBytes.size()));
+    const std::string imageMd5 = Md5Hex(std::string(reinterpret_cast<const char*>(imageBytes.data()), imageBytes.size()));
     const std::string sign = Md5Hex(appId + imageMd5 + salt + cuid + mac + key);
     if (imageMd5.empty() || sign.empty()) { errorText = L"百度图片翻译签名生成失败。"; return false; }
     std::string target = WideToUtf8(BaiduTargetLanguage(targetLanguage.empty() ? L"zh-Hans" : targetLanguage));
@@ -688,7 +641,7 @@ bool TranslateBaiduImage(const TranslatorConfig& config,
     // 请求整图译文回填；若服务端未返回 pasteImg，后续仍尝试提取文字译文。
     field("paste", "1");
     append("--" + boundary + "\r\nContent-Disposition: form-data; name=\"image\"; filename=\"source.png\"\r\nContent-Type: image/png\r\n\r\n");
-    body.insert(body.end(), requestImageBytes.begin(), requestImageBytes.end());
+    body.insert(body.end(), imageBytes.begin(), imageBytes.end());
     append("\r\n--" + boundary + "--\r\n");
 
     HINTERNET session = WinHttpOpen(L"WINDOWS助手/BaiduImageTranslatorV1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
