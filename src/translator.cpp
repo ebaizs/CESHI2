@@ -1,4 +1,4 @@
-#include "translator.h"
+﻿#include "translator.h"
 #include <windows.h>
 #include <winhttp.h>
 #include <wincrypt.h>

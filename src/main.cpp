@@ -776,32 +776,32 @@ static void ComputeGeo() {
     for (int i = 0; i < 8; i++)
         g_geo.tabs[i] = R(pad + i * tw, tabsTop, pad + i * tw + tw, tabsTop + S(40));
 
-    g_geo.meta = R(pad, tabsTop + S(42), W - pad, tabsTop + S(42) + S(16));
+    // 信息行加高，用来容纳右侧的“全选 / 保存 / 删除”按钮。
+    g_geo.meta = R(pad, tabsTop + S(42), W - pad, tabsTop + S(42) + S(28));
 
     const bool multiSelecting = (g_page == 0 && !g_checked.empty());
-    int barH = multiSelecting ? S(82) : S(46);
+    int barH = S(46);
     g_geo.bar = R(0, H - barH, W, H);
     int by = H - barH + S(8), bh2 = by + S(30);
 
+    // 全选、保存、删除移到“全部 N 条”信息行的右侧，从右往左排列。
+    const int bGap = S(6), bAllW = S(58), bExpW = S(58), bDelW = S(72);
+    const int bH = S(26);
+    int bMy = g_geo.meta.top + (S(28) - bH) / 2;
+    int bX = W - pad - bDelW;
+    g_geo.bDelete = R(bX, bMy, bX + bDelW, bMy + bH);
+    bX -= bGap + bExpW;
+    g_geo.bExport = R(bX, bMy, bX + bExpW, bMy + bH);
+    bX -= bGap + bAllW;
+    g_geo.bAll = R(bX, bMy, bX + bAllW, bMy + bH);
+
     if (multiSelecting) {
-        // 第一行：全选、保存、删除；第二行：收藏、取消收藏、编辑、复制。
-        int y1 = H - barH + S(5);
-        int y2 = H - S(35);
-        int h = S(29);
-        g_geo.bAll = R(pad, y1, pad + S(64), y1 + h);
-        g_geo.bExport = R(pad + S(70), y1, pad + S(134), y1 + h);
-        g_geo.bDelete = R(pad + S(140), y1, pad + S(224), y1 + h);
-
-        g_geo.bFavMany = R(pad, y2, pad + S(90), y2 + S(29));
-        g_geo.bUnfavMany = R(pad + S(96), y2, pad + S(188), y2 + S(29));
-        g_geo.bEdit = R(pad + S(194), y2, pad + S(256), y2 + S(29));
-        g_geo.bPrimary = R(W - pad - S(92), y2, W - pad, y2 + S(29));
+        // 底栏只剩一行：收藏、取消收藏、编辑、复制。
+        g_geo.bFavMany = R(pad, by, pad + S(90), bh2);
+        g_geo.bUnfavMany = R(pad + S(96), by, pad + S(188), bh2);
+        g_geo.bEdit = R(pad + S(194), by, pad + S(256), bh2);
+        g_geo.bPrimary = R(W - pad - S(92), by, W - pad, bh2);
     } else {
-        int x2 = pad;
-        g_geo.bAll = R(x2, by, x2 + S(64), bh2); x2 += S(68);
-        g_geo.bExport = R(x2, by, x2 + S(60), bh2); x2 += S(64);
-        g_geo.bDelete = R(x2, by, x2 + S(60), bh2);
-
         g_geo.bPrimary = R(W - pad - S(84), by, W - pad, bh2);
         g_geo.bEdit = R(g_geo.bPrimary.left - S(62), by, g_geo.bPrimary.left - S(8), bh2);
         g_geo.bFavMany = RECT{};
@@ -1240,12 +1240,15 @@ static void PaintPanel(HDC dc) {
         }
 
         {
-            std::wstring cnt = std::wstring(TabName(g_tab)) + L"    " + std::to_wstring(g_records.size()) + L" 条";
-            Txt(dc, cnt, g_f10, g_pal.sub, g_geo.meta, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            // 文字只占用按钮左侧的空白，避免与右侧按钮重叠。
+            RECT tr = g_geo.meta;
+            tr.right = g_geo.bAll.left - S(8);
             if (!g_checked.empty()) {
                 std::wstring sel = L"已选 " + std::to_wstring(g_checked.size()) + L" 条 · 可拖动";
-                RECT sr = g_geo.meta;
-                Txt(dc, sel, g_f10, g_pal.accent, sr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                Txt(dc, sel, g_f10, g_pal.accent, tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                std::wstring cnt = std::wstring(TabName(g_tab)) + L"    " + std::to_wstring(g_records.size()) + L" 条";
+                Txt(dc, cnt, g_f10, g_pal.sub, tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
         }
 
@@ -1417,7 +1420,24 @@ static void ShowImagePopup() {
         wc.style = CS_DROPSHADOW;
         wc.lpfnWndProc = [](HWND wnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
             switch (msg) {
-            case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(wnd, &ps); PaintPeek(wnd, dc); EndPaint(wnd, &ps); return 0; }
+            case WM_PAINT: {
+                // 预览窗同样走内存缓冲，避免整窗重绘时先闪底色再贴图片。
+                PAINTSTRUCT ps;
+                HDC dc = BeginPaint(wnd, &ps);
+                RECT rc{};
+                GetClientRect(wnd, &rc);
+                int bw = rc.right > 0 ? rc.right : 1, bh = rc.bottom > 0 ? rc.bottom : 1;
+                HDC mem = CreateCompatibleDC(dc);
+                HBITMAP bmp = CreateCompatibleBitmap(dc, bw, bh);
+                HGDIOBJ old = SelectObject(mem, bmp);
+                PaintPeek(wnd, mem);
+                BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+                SelectObject(mem, old);
+                DeleteObject(bmp);
+                DeleteDC(mem);
+                EndPaint(wnd, &ps);
+                return 0;
+            }
             case WM_ERASEBKGND: return 1;
             case WM_MOUSEMOVE: KillTimer(wnd, 1); if (g_previewSeconds > 0) SetTimer(wnd, 1, g_previewSeconds * 1000, nullptr); return 0;
             case WM_MOUSEWHEEL: MoveImagePreview(GET_WHEEL_DELTA_WPARAM(wp)>0?-1:1); return 0;
@@ -1761,7 +1781,24 @@ static LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_SIZE: CfgLayout(h); ApplyRegion(h); return 0;
-    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); PaintCfg(h, dc); EndPaint(h, &ps); return 0; }
+    case WM_PAINT: {
+        // 设置窗口整窗重绘改走内存缓冲区：鼠标悬停会整窗失效，
+        // 直接画到窗口 DC 时背景渐变先上屏、控件后上屏，才会看到闪烁。
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc{};
+        GetClientRect(h, &rc);
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, std::max(1, (int)rc.right), std::max(1, (int)rc.bottom));
+        HGDIOBJ old = SelectObject(mem, bmp);
+        PaintCfg(h, mem);
+        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(h, &ps);
+        return 0;
+    }
     case WM_ERASEBKGND: return 1;
     case WM_CTLCOLOREDIT: {
         HDC dc = (HDC)w;

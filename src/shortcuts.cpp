@@ -256,7 +256,24 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
         Layout(s); return 0;
     case WM_SIZE: Layout(s); InvalidateRect(h, nullptr, TRUE); return 0;
-    case WM_PAINT: { PAINTSTRUCT ps{}; HDC dc = BeginPaint(h, &ps); Paint(s, dc); EndPaint(h, &ps); return 0; }
+    case WM_PAINT: {
+        // 快捷键设置窗口同样走内存缓冲，消除鼠标悬停时的整窗闪烁。
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc{};
+        GetClientRect(h, &rc);
+        int bw = rc.right > 0 ? rc.right : 1, bh = rc.bottom > 0 ? rc.bottom : 1;
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, bw, bh);
+        HGDIOBJ old = SelectObject(mem, bmp);
+        Paint(s, mem);
+        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(h, &ps);
+        return 0;
+    }
     case WM_ERASEBKGND: return 1;
     case WM_MOUSEMOVE: {
         POINT p{ GET_X_LPARAM(l), GET_Y_LPARAM(l) };
