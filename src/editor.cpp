@@ -726,7 +726,7 @@ static void DrawMark(Graphics& g,const Mark& m) {
             PointF left(base.X-half*sinf(ang),base.Y+half*cosf(ang));
             PointF right(base.X+half*sinf(ang),base.Y-half*cosf(ang));
             const PointF head[3]={b,left,right};
-            g.DrawPolygon(&pen,head);
+            g.DrawPolygon(&pen,head,3);
         }
     } else if((m.type==T_RECT||m.type==T_ELLIPSE||m.type==T_CIRCLE)&&m.pts.size()>=2){
         auto a=m.pts.front(),b=m.pts.back();
@@ -903,7 +903,7 @@ static void DrawPropertyPreview(EditorState* s,Graphics& g,int canvasW,int canva
             // 工具栏示例同样使用不填充的三角形箭头轮廓。
             const REAL tipX=left+areaW-18.0f,baseX=tipX-10.0f,headHalf=5.0f;
             const PointF head[3]={{tipX,cy},{baseX,cy-headHalf},{baseX,cy+headHalf}};
-            g.DrawPolygon(&sample,head);
+            g.DrawPolygon(&sample,head,3);
         }
     }
 }
